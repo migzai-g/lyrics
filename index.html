@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explorador de Músicas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 32 32">
+    <circle cx="14" cy="18" r="10" fill="none" stroke="currentColor" stroke-width="2.4"/>
+    <circle cx="14" cy="18" r="3" fill="currentColor"/>
+    <path d="M21.5 10.5 27 5" stroke="var(--c-album)" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="27" cy="5" r="3.2" fill="var(--c-album)"/>
+  </symbol>
+</svg>
+
+<header class="topo">
+  <div class="marca"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><h1>Explorador de Músicas</h1></div>
+  <input id="busca" type="search" placeholder="Buscar por música, artista, álbum ou letra…" aria-label="Buscar">
+  <div class="acoes">
+    <button id="btn-add" class="btn primary">Adicionar música</button>
+    <button id="btn-exp" class="btn">Exportar</button>
+    <button id="btn-imp" class="btn">Importar</button>
+    <input id="arquivo" type="file" accept="application/json,.json" hidden>
+    <button id="btn-tema" class="btn" aria-label="Alternar tema escuro" title="Alternar tema"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 0 0 13z" fill="currentColor"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <aside class="lista">
+    <p id="contagem" class="muted"></p>
+    <ul id="lista"></ul>
+  </aside>
+  <section class="grafo-wrap">
+    <svg id="grafo" role="img" aria-label="Grafo de músicas, álbuns e artistas"></svg>
+    <div id="vazio" class="vazio" hidden></div>
+    <ul class="legenda" aria-hidden="true">
+      <li><i style="background:var(--c-song)"></i>Música</li>
+      <li><i style="background:var(--c-album)"></i>Álbum</li>
+      <li><i style="background:var(--c-artist)"></i>Artista</li>
+    </ul>
+  </section>
+</main>
+
+<aside id="drawer" class="drawer" hidden aria-label="Detalhes"><div id="detalhe"></div></aside>
+
+<dialog id="dlg">
+  <form id="form-add">
+    <h2>Adicionar música</h2>
+    <label>Artista <input id="f-artista" required autocomplete="off"></label>
+    <label>Título <input id="f-titulo" required autocomplete="off"></label>
+    <details>
+      <summary>Informar álbum e ano manualmente (opcional)</summary>
+      <label>Álbum <input id="f-album" autocomplete="off"></label>
+      <label>Ano <input id="f-ano" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    </details>
+    <p id="f-status" class="status" role="status"></p>
+    <div class="rodape">
+      <button type="button" id="f-cancelar" class="btn">Cancelar</button>
+      <button type="button" id="f-ok" class="btn primary">Adicionar</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
