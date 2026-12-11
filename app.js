@@ -31,21 +31,77 @@ function limparMusica(x) {
     added: Number(x.added) || Date.now()
   };
 }
-function carregar() {
+
+function lerLocal() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && Array.isArray(d.songs)) db.songs = d.songs.filter(s => s && s.artist && s.title).map(limparMusica);
+    if (d && Array.isArray(d.songs)) return d.songs.filter(s => s && s.artist && s.title).map(limparMusica);
   } catch {}
+  return [];
 }
-function salvar() {
+function salvarLocal() {
   try {
     const json = JSON.stringify(db);
     localStorage.setItem(KEY, json);
-    if (json.length > 4e6 && !salvar.avisou) {
-      salvar.avisou = true;
+    if (json.length > 4e6 && !salvarLocal.avisou) {
+      salvarLocal.avisou = true;
       toast('A biblioteca está perto do limite do navegador. Exporte uma cópia para não perder dados.');
     }
   } catch { toast('Não foi possível salvar no navegador. Exporte uma cópia da biblioteca.'); }
+}
+
+// Armazenamento principal: IndexedDB (sem o limite de ~5 MB do localStorage e com gravação por música).
+// Se o IndexedDB não estiver disponível, cai para o localStorage.
+const BD = { nome: 'explorador-musicas', loja: 'songs', conn: null };
+function abrirBD() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('indexedDB indisponível'));
+    const r = indexedDB.open(BD.nome, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(BD.loja, { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.onblocked = () => rej(new Error('bloqueado'));
+  });
+}
+function tx(modo, fn) {
+  return new Promise((res, rej) => {
+    const t = BD.conn.transaction(BD.loja, modo);
+    const req = fn(t.objectStore(BD.loja));
+    t.oncomplete = () => res(req && req.result);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+async function carregar() {
+  try { BD.conn = await abrirBD(); } catch { BD.conn = null; }
+  if (BD.conn) {
+    try {
+      let lista = await tx('readonly', st => st.getAll());
+      const flag = KEY + ':migrado';
+      if (!lista.length && !localStorage.getItem(flag)) {
+        const antigas = lerLocal();
+        if (antigas.length) { await tx('readwrite', st => { antigas.forEach(x => st.put(x)); }); lista = antigas; }
+        try { localStorage.setItem(flag, '1'); } catch {}
+      }
+      db.songs = lista.filter(x => x && x.artist && x.title).map(limparMusica);
+      navigator.storage?.estimate?.().then(e => {
+        if (e && e.quota && e.usage / e.quota > 0.8) toast('O armazenamento do navegador está quase cheio. Exporte uma cópia da biblioteca.');
+      }).catch(() => {});
+      return;
+    } catch { BD.conn = null; }
+  }
+  db.songs = lerLocal();
+}
+// salvar(música, ...) grava só essas músicas; salvar() sem argumentos grava a biblioteca inteira.
+function salvar(...songs) {
+  if (!BD.conn) return salvarLocal();
+  const lista = songs.length ? songs : db.songs;
+  tx('readwrite', st => { lista.forEach(x => st.put(x)); })
+    .catch(() => toast('Não foi possível salvar no navegador. Exporte uma cópia da biblioteca.'));
+}
+function apagarDoBanco(id) {
+  if (!BD.conn) return salvarLocal();
+  tx('readwrite', st => { st.delete(id); }).catch(() => toast('Não foi possível salvar no navegador.'));
 }
 
 async function getJSON(url, ms = 12000) {
@@ -97,19 +153,21 @@ async function adicionarLote(texto) {
 
   const total = fila.length;
   let feitas = 0, semLetra = 0;
+  const novas = [];
   ok.disabled = true;
   status.textContent = `Adicionando 0 de ${total}…`;
   const trabalhador = async () => {
     while (fila.length) {
       const it = fila.shift();
       const [lyrics, meta] = await Promise.all([buscarLetra(it.artist, it.title).catch(() => ''), buscarAlbum(it.artist, it.title).catch(() => ({}))]);
-      db.songs.push(limparMusica({ ...it, lyrics, album: meta.album, year: meta.year, art: meta.art }));
+      const nova = limparMusica({ ...it, lyrics, album: meta.album, year: meta.year, art: meta.art });
+      db.songs.push(nova); novas.push(nova);
       if (!lyrics) semLetra++;
       status.textContent = `Adicionando ${++feitas} de ${total}…`;
     }
   };
   try { await Promise.all([trabalhador(), trabalhador(), trabalhador()]); }
-  finally { salvar(); ok.disabled = false; }
+  finally { salvar(...novas); ok.disabled = false; }
   $('#dlg').close(); $('#busca').value = ''; render();
   toast(`${total} música(s) adicionada(s)` + (semLetra ? `, ${semLetra} sem letra encontrada.` : '.'));
 }
@@ -133,7 +191,7 @@ async function adicionar() {
       year: $('#f-ano').value.trim() || meta.year,
       art: meta.art
     });
-    db.songs.push(song); salvar();
+    db.songs.push(song); salvar(song);
     $('#dlg').close();
     $('#busca').value = ''; render(); abrirMusica(song.id);
     toast(lyrics ? 'Música adicionada.' : 'Música adicionada, mas a letra não foi encontrada. Você pode colar a letra manualmente.');
@@ -146,13 +204,13 @@ async function atualizarDados(s) {
   const [lyrics, meta] = await Promise.all([s.lyrics || buscarLetra(s.artist, s.title).catch(() => ''), buscarAlbum(s.artist, s.title)]);
   s.lyrics = lyrics || s.lyrics;
   s.album = s.album || meta.album || ''; s.year = s.year || meta.year || ''; s.art = s.art || meta.art || '';
-  salvar(); render();
+  salvar(s); render();
   if (atual?.id === s.id) renderDetalhe();
   toast('Busca concluída.');
 }
 function remover(id) {
   db.songs = db.songs.filter(s => s.id !== id); cache.delete(id); indiceBusca.delete(id);
-  salvar(); fechar(); render(); toast('Música removida.');
+  apagarDoBanco(id); fechar(); render(); toast('Música removida.');
 }
 
 const STOP = new Set(`
@@ -220,7 +278,7 @@ function dadosPalavras(s) {
   return { nodes, links, comuns };
 }
 
-function dadosGrafo(songs) {
+function dadosGrafo(songs, agregado = false) {
   const nodes = new Map(), links = [], vistos = new Set();
   const no = (id, label, type) => {
     if (!nodes.has(id)) nodes.set(id, { id, label, type, n: 0 });
@@ -229,7 +287,9 @@ function dadosGrafo(songs) {
   const lig = (a, b) => { if (!vistos.has(a + '>' + b)) { vistos.add(a + '>' + b); links.push({ source: a, target: b, value: 1 }); } };
   for (const s of songs) {
     const sid = 's:' + s.id, rid = artistKey(s), aid = albumKey(s);
-    no(sid, s.title, 'song'); no(rid, s.artist, 'artist');
+    no(rid, s.artist, 'artist');
+    if (agregado) { if (aid) { no(aid, s.album, 'album'); lig(aid, rid); } continue; }
+    no(sid, s.title, 'song');
     if (aid) { no(aid, s.album, 'album'); lig(sid, aid); lig(aid, rid); } else lig(sid, rid);
   }
   return { nodes: [...nodes.values()], links };
@@ -308,6 +368,7 @@ function filtradas() {
   return db.songs.filter(s => textoBusca(s).includes(q));
 }
 const PAGINA = 200;
+const LIMITE_GRAFO = 400;
 let limiteLista = PAGINA;
 function renderLista(songs) {
   $('#contagem').textContent = db.songs.length ? `${songs.length} de ${db.songs.length} músicas` : '';
@@ -319,7 +380,9 @@ function renderLista(songs) {
       <span class="txt"><strong>${esc(s.title)}</strong><span>${esc(s.artist)}${s.album ? ' · ' + esc(s.album) : ''}</span></span></button></li>`)
     .join('') + (resto > 0 ? `<li><button class="btn" data-mais>Mostrar mais (${resto})</button></li>` : '');
 }
+let pronto = false;
 function render() {
+  if (!pronto) return;
   const songs = filtradas(), svg = $('#grafo'), vazio = $('#vazio');
   renderLista(songs);
   if (typeof d3 === 'undefined') {
@@ -335,7 +398,12 @@ function render() {
       : '<div><svg class="logo grande" aria-hidden="true"><use href="#logo"/></svg><h2>Comece pela primeira música</h2><p>Adicione músicas para ver como artistas, álbuns e palavras se conectam.</p><button class="btn primary" id="vazio-add">Adicionar música</button></div>';
     return;
   }
-  const { nodes, links } = dadosGrafo(songs);
+  const agregado = songs.length > LIMITE_GRAFO;
+  if (agregado && !render.avisouAgregado) {
+    render.avisouAgregado = true;
+    toast('Biblioteca grande: o grafo mostra só artistas e álbuns. Use a busca para ver as músicas.');
+  }
+  const { nodes, links } = dadosGrafo(songs, agregado);
   desenharGrafo(svg, nodes, links, {
     raio: raioPrincipal,
     onClick: d => d.type === 'song' ? abrirMusica(d.id.slice(2)) : abrirGrupo(d.id)
@@ -451,8 +519,15 @@ function renderMusica(s) {
   });
 }
 
-const salvarDepois = debounce(() => { salvar(); const st = $('#status'); if (st) st.textContent = 'Salvo automaticamente'; }, 400);
-function marcarPendente() { const st = $('#status'); if (st) st.textContent = 'Salvando…'; salvarDepois(); }
+const pendentes = new Set();
+function descarregar() {
+  if (!pendentes.size) return;
+  const lista = [...pendentes]; pendentes.clear();
+  salvar(...lista);
+  const st = $('#status'); if (st) st.textContent = 'Salvo automaticamente';
+}
+const salvarDepois = debounce(descarregar, 400);
+function marcarPendente(s) { pendentes.add(s); const st = $('#status'); if (st) st.textContent = 'Salvando…'; salvarDepois(); }
 function trechoSelecionado() {
   const sel = getSelection(), box = $('#letra');
   if (!box || !sel.rangeCount || sel.isCollapsed || !box.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
@@ -470,15 +545,15 @@ function ligarMusica(s) {
     remover(s.id);
   };
 
-  $('#notas').oninput = e => { s.notes = e.target.value; marcarPendente(); };
-  document.querySelectorAll('[data-nota]').forEach(t => t.oninput = () => { s.excerpts[t.dataset.nota].note = t.value; marcarPendente(); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { s.excerpts.splice(b.dataset.del, 1); salvar(); renderMusica(s); });
+  $('#notas').oninput = e => { s.notes = e.target.value; marcarPendente(s); };
+  document.querySelectorAll('[data-nota]').forEach(t => t.oninput = () => { s.excerpts[t.dataset.nota].note = t.value; marcarPendente(s); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { s.excerpts.splice(b.dataset.del, 1); salvar(s); renderMusica(s); });
 
   if ($('#editar-letra')) $('#editar-letra').onclick = () => { editandoLetra = true; renderMusica(s); };
   if ($('#cancelar-letra')) $('#cancelar-letra').onclick = () => { editandoLetra = false; renderMusica(s); };
   if ($('#salvar-letra')) $('#salvar-letra').onclick = () => {
     s.lyrics = limparLetra($('#letra-edit').value); editandoLetra = false;
-    salvar(); render(); renderMusica(s);
+    salvar(s); render(); renderMusica(s);
   };
   if ($('#anotar')) {
     $('#anotar').onmousedown = e => e.preventDefault();
@@ -487,7 +562,7 @@ function ligarMusica(s) {
       if (!t) return;
       if (!s.lyrics.includes(t)) return toast('Não consegui localizar esse trecho. Selecione de novo.');
       if (s.excerpts.some(x => x.text === t)) return toast('Esse trecho já tem anotação.');
-      s.excerpts.push({ text: t, note: '' }); salvar(); renderMusica(s);
+      s.excerpts.push({ text: t, note: '' }); salvar(s); renderMusica(s);
       [...document.querySelectorAll('[data-nota]')].pop()?.focus();
     };
   }
@@ -548,10 +623,9 @@ $('#btn-imp').onclick = () => $('#arquivo').click();
 $('#arquivo').onchange = e => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };
 $('#btn-tema').onclick = alternarTema;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dlg').open) fechar(); });
-addEventListener('pagehide', salvar);
+addEventListener('pagehide', descarregar);
 let larguraAnterior = innerWidth;
 addEventListener('resize', debounce(() => { if (innerWidth !== larguraAnterior) { larguraAnterior = innerWidth; render(); } }, 250));
 
 try { const t = localStorage.getItem('explorador-musicas:tema'); if (t) document.documentElement.dataset.theme = t; } catch {}
-carregar();
-render();
+carregar().then(() => { pronto = true; render(); });

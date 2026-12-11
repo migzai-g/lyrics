@@ -11,7 +11,7 @@ Página única para montar uma biblioteca de músicas e explorar como artistas, 
 - **Relações entre palavras:** um segundo grafo mostra as palavras que aparecem juntas na mesma linha e as outras músicas da biblioteca que usam as mesmas palavras.
 - **Anotações:** campo de notas por música, salvo automaticamente. Também é possível selecionar um trecho da letra e anotar sobre ele, com o trecho destacado no texto.
 - **Busca:** filtra a lista e o grafo por título, artista, álbum, letra e notas.
-- **Bibliotecas grandes:** a busca usa um índice em cache, a lista é paginada ("Mostrar mais") e, em grafos com muitos nós, os títulos das músicas só aparecem ao aproximar o zoom. O app avisa quando a biblioteca se aproxima do limite de armazenamento do navegador.
+- **Bibliotecas grandes:** a busca usa um índice em cache, a lista é paginada ("Mostrar mais") e, em grafos com muitos nós, os títulos das músicas só aparecem ao aproximar o zoom. Acima de 400 músicas visíveis, o grafo mostra só artistas e álbuns (a busca reduz a lista e traz as músicas de volta). Os dados ficam no IndexedDB, que não tem o limite de ~5 MB do `localStorage`, e cada alteração grava apenas a música afetada.
 - **Exportar e importar:** salva a biblioteca em um arquivo JSON e a restaura depois, útil para backup ou para trocar de computador.
 - **Tema escuro e layout responsivo:** o tema acompanha o sistema e pode ser alternado no topo da página. O layout se adapta a telas pequenas.
 
@@ -35,7 +35,7 @@ Não há instalação nem etapa de build. A página também pode ser publicada e
 
 ## Dados e privacidade
 
-Os dados ficam no `localStorage` do navegador, na máquina e no navegador em que a página foi usada. Nada é enviado a um servidor próprio. Somente as buscas de letra e de álbum consultam serviços externos. Limpar os dados do site apaga a biblioteca, por isso é recomendável exportar uma cópia de vez em quando.
+Os dados ficam no IndexedDB do navegador (com o `localStorage` como alternativa quando ele não está disponível), na máquina e no navegador em que a página foi usada. Bibliotecas criadas em versões anteriores, que usavam `localStorage`, são migradas automaticamente na primeira abertura. Nada é enviado a um servidor próprio. Somente as buscas de letra e de álbum consultam serviços externos. Limpar os dados do site apaga a biblioteca, por isso é recomendável exportar uma cópia de vez em quando.
 
 ## Limitações
 
