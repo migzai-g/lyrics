@@ -38,8 +38,14 @@ function carregar() {
   } catch {}
 }
 function salvar() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); }
-  catch { toast('Não foi possível salvar no navegador.'); }
+  try {
+    const json = JSON.stringify(db);
+    localStorage.setItem(KEY, json);
+    if (json.length > 4e6 && !salvar.avisou) {
+      salvar.avisou = true;
+      toast('A biblioteca está perto do limite do navegador. Exporte uma cópia para não perder dados.');
+    }
+  } catch { toast('Não foi possível salvar no navegador. Exporte uma cópia da biblioteca.'); }
 }
 
 async function getJSON(url, ms = 12000) {
@@ -76,9 +82,42 @@ async function buscarAlbum(artist, title) {
   return {};
 }
 
+async function adicionarLote(texto) {
+  const ok = $('#f-ok'), status = $('#f-status');
+  const itens = texto.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const i = l.indexOf(' - ');
+    return i > 0 ? { artist: l.slice(0, i).trim(), title: l.slice(i + 3).trim() } : null;
+  });
+  if (itens.some(x => !x || !x.artist || !x.title)) {
+    status.textContent = 'Use o formato "Artista - Título", uma música por linha.'; return;
+  }
+  const vistos = new Set(db.songs.map(songKey)), fila = [];
+  for (const it of itens) { const k = chave(it.artist, it.title); if (!vistos.has(k)) { vistos.add(k); fila.push(it); } }
+  if (!fila.length) { status.textContent = 'Todas essas músicas já estão na biblioteca.'; return; }
+
+  const total = fila.length;
+  let feitas = 0, semLetra = 0;
+  ok.disabled = true;
+  status.textContent = `Adicionando 0 de ${total}…`;
+  const trabalhador = async () => {
+    while (fila.length) {
+      const it = fila.shift();
+      const [lyrics, meta] = await Promise.all([buscarLetra(it.artist, it.title).catch(() => ''), buscarAlbum(it.artist, it.title).catch(() => ({}))]);
+      db.songs.push(limparMusica({ ...it, lyrics, album: meta.album, year: meta.year, art: meta.art }));
+      if (!lyrics) semLetra++;
+      status.textContent = `Adicionando ${++feitas} de ${total}…`;
+    }
+  };
+  try { await Promise.all([trabalhador(), trabalhador(), trabalhador()]); }
+  finally { salvar(); ok.disabled = false; }
+  $('#dlg').close(); $('#busca').value = ''; render();
+  toast(`${total} música(s) adicionada(s)` + (semLetra ? `, ${semLetra} sem letra encontrada.` : '.'));
+}
 async function adicionar() {
   const ok = $('#f-ok'), status = $('#f-status');
   if (ok.disabled) return;
+  const lote = $('#f-lote').value.trim();
+  if (lote) return adicionarLote(lote);
   const artist = $('#f-artista').value.trim(), title = $('#f-titulo').value.trim();
   if (!artist || !title) { status.textContent = 'Preencha o artista e o título.'; return; }
   const dup = db.songs.find(s => songKey(s) === chave(artist, title));
@@ -112,7 +151,7 @@ async function atualizarDados(s) {
   toast('Busca concluída.');
 }
 function remover(id) {
-  db.songs = db.songs.filter(s => s.id !== id); cache.delete(id);
+  db.songs = db.songs.filter(s => s.id !== id); cache.delete(id); indiceBusca.delete(id);
   salvar(); fechar(); render(); toast('Música removida.');
 }
 
@@ -154,7 +193,7 @@ function analisar(s) {
       }
   }
   const top = [...freq].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const r = { src: s.lyrics, freq, pares, top };
+  const r = { src: s.lyrics, freq, pares, top, top40: new Set(top.slice(0, 40).map(t => t[0])) };
   cache.set(s.id, r);
   return r;
 }
@@ -170,7 +209,7 @@ function dadosPalavras(s) {
   links.sort((p, q) => q.value - p.value).length = Math.min(links.length, 90);
 
   const comuns = db.songs.filter(o => o.id !== s.id).map(o => {
-    const outras = new Set(analisar(o).top.slice(0, 40).map(t => t[0]));
+    const outras = analisar(o).top40;
     return { song: o, shared: top.map(t => t[0]).filter(w => outras.has(w)) };
   }).filter(x => x.shared.length).sort((p, q) => q.shared.length - p.shared.length);
 
@@ -203,7 +242,12 @@ function desenharGrafo(svgEl, nodes, links, { onClick, clicavel = () => true, ra
   const w = svgEl.clientWidth || 600, h = svgEl.clientHeight || 400;
   svg.attr('viewBox', [0, 0, w, h]);
   const g = svg.append('g');
-  svg.call(d3.zoom().scaleExtent([0.3, 4]).on('zoom', e => g.attr('transform', e.transform)));
+  const grande = nodes.length > 120;
+  let rotulos = null;
+  svg.call(d3.zoom().scaleExtent([0.2, 6]).on('zoom', e => {
+    g.attr('transform', e.transform);
+    if (grande && rotulos) rotulos.style('display', d => d.type !== 'song' || e.transform.k > 1.4 ? null : 'none');
+  }));
 
   const link = g.append('g').selectAll('line').data(links).join('line')
     .attr('class', d => 'link' + (d.faint ? ' faint' : ''))
@@ -216,7 +260,8 @@ function desenharGrafo(svgEl, nodes, links, { onClick, clicavel = () => true, ra
     .on('click', (e, d) => { if (clicavel(d)) onClick(d); })
     .on('keydown', (e, d) => { if (e.key === 'Enter' && clicavel(d)) onClick(d); });
   node.append('circle').attr('r', raio);
-  node.append('text').text(d => cortar(d.label)).attr('text-anchor', 'middle').attr('dy', d => raio(d) + 12);
+  rotulos = node.append('text').text(d => cortar(d.label)).attr('text-anchor', 'middle').attr('dy', d => raio(d) + 12);
+  if (grande) rotulos.style('display', d => d.type === 'song' ? 'none' : null);
   node.append('title').text(d => d.label);
 
   node.on('mouseenter', (e, d) => {
@@ -228,11 +273,12 @@ function desenharGrafo(svgEl, nodes, links, { onClick, clicavel = () => true, ra
 
   const sim = d3.forceSimulation(nodes)
     .force('link', d3.forceLink(links).id(d => d.id).distance(d => d.faint ? 80 : 60).strength(0.6))
-    .force('charge', d3.forceManyBody().strength(-170))
+    .force('charge', d3.forceManyBody().strength(grande ? -90 : -170).distanceMax(grande ? 300 : Infinity))
     .force('center', d3.forceCenter(w / 2, h / 2))
     .force('x', d3.forceX(w / 2).strength(0.04))
     .force('y', d3.forceY(h / 2).strength(0.04))
-    .force('collide', d3.forceCollide().radius(d => raio(d) + 12))
+    .force('collide', d3.forceCollide().radius(d => raio(d) + (grande ? 4 : 12)))
+    .alphaDecay(grande ? 0.05 : 0.0228)
     .on('tick', () => {
       link.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
       node.attr('transform', d => `translate(${d.x},${d.y})`);
@@ -247,19 +293,31 @@ function desenharGrafo(svgEl, nodes, links, { onClick, clicavel = () => true, ra
 const raioPrincipal = d => d.type === 'artist' ? 12 + Math.sqrt(d.n) * 3 : d.type === 'album' ? 9 + Math.sqrt(d.n) * 2 : 7;
 const raioPalavra = d => d.type === 'song' ? 7 : 5 + Math.sqrt(d.n) * 2.2;
 
+const indiceBusca = new Map();
+function textoBusca(s) {
+  const src = [s.title, s.artist, s.album, s.lyrics, s.notes].join('\u0001');
+  const c = indiceBusca.get(s.id);
+  if (c && c.src === src) return c.texto;
+  const texto = norm(src);
+  indiceBusca.set(s.id, { src, texto });
+  return texto;
+}
 function filtradas() {
   const q = norm($('#busca').value);
   if (!q) return db.songs;
-  return db.songs.filter(s => norm([s.title, s.artist, s.album, s.lyrics, s.notes].join(' ')).includes(q));
+  return db.songs.filter(s => textoBusca(s).includes(q));
 }
+const PAGINA = 200;
+let limiteLista = PAGINA;
 function renderLista(songs) {
   $('#contagem').textContent = db.songs.length ? `${songs.length} de ${db.songs.length} músicas` : '';
-  $('#lista').innerHTML = [...songs]
-    .sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title))
+  const ordenadas = [...songs].sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+  const resto = ordenadas.length - limiteLista;
+  $('#lista').innerHTML = ordenadas.slice(0, limiteLista)
     .map(s => `<li><button class="item" data-song="${esc(s.id)}">
       <span class="capa">${s.art ? `<img src="${esc(s.art)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>
       <span class="txt"><strong>${esc(s.title)}</strong><span>${esc(s.artist)}${s.album ? ' · ' + esc(s.album) : ''}</span></span></button></li>`)
-    .join('');
+    .join('') + (resto > 0 ? `<li><button class="btn" data-mais>Mostrar mais (${resto})</button></li>` : '');
 }
 function render() {
   const songs = filtradas(), svg = $('#grafo'), vazio = $('#vazio');
@@ -443,7 +501,10 @@ $('#detalhe').addEventListener('click', e => {
   else if (b.dataset.song) abrirMusica(b.dataset.song);
   else abrirGrupo(b.dataset.go);
 });
-$('#lista').addEventListener('click', e => { const b = e.target.closest('[data-song]'); if (b) abrirMusica(b.dataset.song); });
+$('#lista').addEventListener('click', e => {
+  if (e.target.closest('[data-mais]')) { limiteLista += PAGINA; return renderLista(filtradas()); }
+  const b = e.target.closest('[data-song]'); if (b) abrirMusica(b.dataset.song);
+});
 $('#vazio').addEventListener('click', e => { if (e.target.id === 'vazio-add') $('#btn-add').click(); });
 
 function exportar() {
@@ -481,7 +542,7 @@ $('#f-ok').onclick = adicionar;
 $('#form-add').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); adicionar(); }
 });
-$('#busca').oninput = debounce(render, 200);
+$('#busca').oninput = debounce(() => { limiteLista = PAGINA; render(); }, 200);
 $('#btn-exp').onclick = exportar;
 $('#btn-imp').onclick = () => $('#arquivo').click();
 $('#arquivo').onchange = e => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };

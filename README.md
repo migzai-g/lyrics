@@ -5,11 +5,13 @@ Página única para montar uma biblioteca de músicas e explorar como artistas, 
 ## Funcionalidades
 
 - **Adicionar música:** a partir de artista e título, busca a letra no [lyrics.ovh](https://lyrics.ovh) e o álbum, o ano e a capa no iTunes, com MusicBrainz como reserva. Se algo não for encontrado, a música é salva mesmo assim, e a letra, o álbum e o ano podem ser informados manualmente.
+- **Adicionar várias de uma vez:** cole uma lista no formato `Artista - Título`, uma por linha, e as músicas são buscadas em paralelo.
 - **Grafo de conexões:** músicas, álbuns e artistas ligados entre si, com zoom, nós arrastáveis e destaque dos vizinhos ao passar o mouse. Clicar em um nó abre os detalhes.
 - **Letra e palavras:** exibe a letra completa e as palavras mais frequentes, ignorando stopwords em português e inglês.
 - **Relações entre palavras:** um segundo grafo mostra as palavras que aparecem juntas na mesma linha e as outras músicas da biblioteca que usam as mesmas palavras.
 - **Anotações:** campo de notas por música, salvo automaticamente. Também é possível selecionar um trecho da letra e anotar sobre ele, com o trecho destacado no texto.
 - **Busca:** filtra a lista e o grafo por título, artista, álbum, letra e notas.
+- **Bibliotecas grandes:** a busca usa um índice em cache, a lista é paginada ("Mostrar mais") e, em grafos com muitos nós, os títulos das músicas só aparecem ao aproximar o zoom. O app avisa quando a biblioteca se aproxima do limite de armazenamento do navegador.
 - **Exportar e importar:** salva a biblioteca em um arquivo JSON e a restaura depois, útil para backup ou para trocar de computador.
 - **Tema escuro e layout responsivo:** o tema acompanha o sistema e pode ser alternado no topo da página. O layout se adapta a telas pequenas.
 
